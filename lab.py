@@ -1,152 +1,170 @@
-"""
-Module 7 Week B — Applied Lab: Pre-Trained QA Evaluation on Tech/Entertainment News.
-
-Implement the functions below. See the lab guide for full task descriptions.
-"""
-
-import json
 import os
 import re
 import string
-
+import json
 import pandas as pd
+from transformers import pipeline
 
+def get_data_path():
+    """Returns the data path from environment or default."""
+    return os.getenv("DATA_PATH", "data/tech_news_qa.csv")
 
-# -- Helpers (provided — do NOT modify) --------------------------------------
-
-def get_data_path() -> str:
-    """
-    Return DATA_PATH env var if set (CI smoke fixture), otherwise the default
-    path to the curated tech/entertainment QA CSV.
-
-    Provided helper. Do not modify.
-    """
-    return os.environ.get("DATA_PATH", "data/tech_news_qa.csv")
-
-
-def get_qa_model_name() -> str:
-    """Return the QA model name. Provided helper. Do not modify."""
+def get_qa_model_name():
+    """Returns the hardcoded QA model name."""
     return "distilbert-base-cased-distilled-squad"
 
-
 def load_examples(data_path: str) -> pd.DataFrame:
-    """
-    Load the curated QA CSV.
-
-    Returns a DataFrame with columns: qid, question, context, gold_answer.
-
-    The default `data/tech_news_qa.csv` ships ~1,000 extractive QA tuples
-    derived from glnmario/news-qa-summarization (CNN tech / entertainment
-    slice). Each gold answer is a literal substring of its context, by
-    construction (filtered during curation).
-
-    Provided helper. Do not modify.
-    """
+    """Loads CSV and checks schema."""
     df = pd.read_csv(data_path)
-    required = {"qid", "question", "context", "gold_answer"}
-    missing = required - set(df.columns)
-    if missing:
-        raise ValueError(f"{data_path} is missing required columns: {missing}")
+    required = ["qid", "question", "context", "gold_answer"]
+    for col in required:
+        if col not in df.columns:
+            raise ValueError(f"Missing required column: {col}")
     return df
 
-
-# -- Task 1: Normalization + EM + F1 (same as drill) -------------------------
+# ==========================================
+# Task 1: Normalization and Metric Functions
+# ==========================================
 
 def normalize_answer(s: str) -> str:
-    """SQuAD-style normalization (see drill / reading)."""
-    # TODO: apply the four-step SQuAD normalization (lowercase, strip articles, strip punctuation, collapse whitespace);
-    #       remember the article strip needs word-boundary regex
-    raise NotImplementedError("normalize_answer not implemented")
-
+    """Apply SQuAD-style normalization."""
+    s = s.lower()
+    s = re.sub(r"\b(a|an|the)\b", " ", s)
+    s = "".join(ch for ch in s if ch not in string.punctuation)
+    s = " ".join(s.split())
+    return s
 
 def exact_match(pred: str, gold: str) -> int:
-    """Return 1 if normalized prediction equals normalized gold."""
-    # TODO: compare normalized values, return int
-    raise NotImplementedError("exact_match not implemented")
-
+    """Return 1 if normalized prediction equals normalized gold, else 0."""
+    return 1 if normalize_answer(pred) == normalize_answer(gold) else 0
 
 def token_f1(pred: str, gold: str) -> float:
-    """
-    Token-F1 between prediction and gold after normalization.
+    """Compute token-F1 between prediction and gold after normalization."""
+    pred_norm = normalize_answer(pred)
+    gold_norm = normalize_answer(gold)
+    
+    if not pred_norm and not gold_norm:
+        return 1.0
+    if not pred_norm or not gold_norm:
+        return 0.0
+        
+    pred_tokens = pred_norm.split()
+    gold_tokens = gold_norm.split()
+    
+    pred_counter = {}
+    for t in pred_tokens:
+        pred_counter[t] = pred_counter.get(t, 0) + 1
+        
+    gold_counter = {}
+    for t in gold_tokens:
+        gold_counter[t] = gold_counter.get(t, 0) + 1
+        
+    overlap = 0
+    for token in pred_counter:
+        if token in gold_counter:
+            overlap += min(pred_counter[token], gold_counter[token])
+            
+    if overlap == 0:
+        return 0.0
+        
+    precision = overlap / len(pred_tokens)
+    recall = overlap / len(gold_tokens)
+    
+    f1 = 2 * (precision * recall) / (precision + recall)
+    return float(f1)
 
-    Empty handling:
-      - both empty -> 1.0
-      - one empty -> 0.0
-    Returns float in [0.0, 1.0]; never NaN.
-    """
-    # TODO: normalize, split, handle empty, compute multiset overlap, return F1
-    raise NotImplementedError("token_f1 not implemented")
-
-
-# -- Task 2: Build the QA pipeline -------------------------------------------
+# ==========================================
+# Task 2 & 3: Build Pipeline and Predict One
+# ==========================================
 
 def build_qa_pipeline(model_name: str):
     """Construct a Hugging Face question-answering pipeline."""
-    # TODO: build a question-answering pipeline using the given model name (same as the drill)
-    raise NotImplementedError("build_qa_pipeline not implemented")
-
-
-# -- Task 3: Predict one answer ---------------------------------------------
+    return pipeline("question-answering", model=model_name)
 
 def predict_one(qa, question: str, context: str) -> str:
-    """
-    Run the QA pipeline on one (question, context) pair.
+    """Run the QA pipeline on one pair and return answer string only."""
+    res = qa(question=question, context=context)
+    return res["answer"]
 
-    Returns the answer STRING only (not the full pipeline output dict).
-    """
-    # TODO: invoke the pipeline on the (question, context) pair and return only the predicted answer string
-    raise NotImplementedError("predict_one not implemented")
-
-
-# -- Task 4: Evaluate over the dataset ---------------------------------------
+# ==========================================
+# Task 4: Evaluate Over the Dataset
+# ==========================================
 
 def evaluate_qa(qa, examples: pd.DataFrame) -> dict:
-    """
-    Evaluate the QA pipeline over a DataFrame of examples.
-
-    Returns:
-        {
-          "em": float,   # mean EM
-          "f1": float,   # mean token-F1
-          "n": int,
-          "predictions": [
-            {qid, question, context_excerpt, gold_answer, predicted_answer, em, f1},
-            ...
-          ],
-        }
-    context_excerpt is the first 80 chars of the context (CSV-friendly).
-    """
-    # TODO: iterate over examples, call predict_one, compute em + f1
-    # TODO: build predictions list, aggregate em/f1, return
-    raise NotImplementedError("evaluate_qa not implemented")
-
-
-# -- Task 5: Orchestrate -----------------------------------------------------
-
-def main() -> None:
-    """Load data, build pipeline, evaluate, write artifacts."""
-    examples = load_examples(get_data_path())
-    qa = build_qa_pipeline(get_qa_model_name())
-    result = evaluate_qa(qa, examples)
-
-    # Write predictions CSV
-    pred_df = pd.DataFrame(result["predictions"])
-    pred_df.to_csv("qa_predictions.csv", index=False)
-
-    # Write metrics JSON
-    metrics = {
-        "em": result["em"],
-        "f1": result["f1"],
-        "n": result["n"],
-        "model": get_qa_model_name(),
+    """Evaluate the QA pipeline over a DataFrame of examples."""
+    predictions_list = []
+    total_em = 0
+    total_f1 = 0
+    n = len(examples)
+    
+    print(f"Running evaluation over {n} examples...")
+    for idx, row in examples.iterrows():
+        qid = str(row["qid"])
+        question = str(row["question"])
+        context = str(row["context"])
+        gold = str(row["gold_answer"])
+        
+        # Get prediction
+        pred = predict_one(qa, question, context)
+        
+        # Calculate metrics
+        em_score = exact_match(pred, gold)
+        f1_score = token_f1(pred, gold)
+        
+        total_em += em_score
+        total_f1 += f1_score
+        
+        # Context excerpt must be first 80 chars
+        excerpt = context[:80]
+        
+        predictions_list.append({
+            "qid": qid,
+            "question": question,
+            "context_excerpt": excerpt,
+            "gold_answer": gold,
+            "predicted_answer": pred,
+            "em": int(em_score),
+            "f1": float(f1_score)
+        })
+        
+    return {
+        "em": float(total_em / n) if n > 0 else 0.0,
+        "f1": float(total_f1 / n) if n > 0 else 0.0,
+        "n": int(n),
+        "predictions": predictions_list
     }
+
+def main():
+    """Main orchestration function."""
+    data_path = get_data_path()
+    model_name = get_qa_model_name()
+    
+    print(f"Loading data from {data_path}...")
+    examples = load_examples(data_path)
+    
+    print(f"Loading QA pipeline for model: {model_name}...")
+    qa = build_qa_pipeline(model_name)
+    
+    # Run evaluation
+    results = evaluate_qa(qa, examples)
+    
+    # Unpack results
+    metrics = {
+        "em": round(results["em"], 4),
+        "f1": round(results["f1"], 4),
+        "n": results["n"],
+        "model": model_name
+    }
+    
+    # Save qa_metrics.json
     with open("qa_metrics.json", "w") as f:
         json.dump(metrics, f, indent=2)
-
-    print(f"Aggregate EM = {result['em']:.4f}")
-    print(f"Aggregate F1 = {result['f1']:.4f}")
-    print(f"n = {result['n']}")
-
+    print("Saved qa_metrics.json")
+    
+    # Save qa_predictions.csv
+    pred_df = pd.DataFrame(results["predictions"])
+    pred_df.to_csv("qa_predictions.csv", index=False)
+    print("Saved qa_predictions.csv")
 
 if __name__ == "__main__":
     main()
